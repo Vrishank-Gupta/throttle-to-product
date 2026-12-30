@@ -7,8 +7,9 @@
 
 // ---------------------------------------------------------------- setup
 const canvas = document.getElementById("game");
-let ctx = canvas.getContext("2d", { alpha: false, desynchronized: true }) || canvas.getContext("2d");
-let W = 0, H = 0, VW = 0, VH = 0, ZOOM = 1, DPR = 1, DPR_CAP = 2, HQ = true, HS = 1;
+// no `desynchronized` here: it skips vsync and tears the picture on Android
+let ctx = canvas.getContext("2d", { alpha: false }) || canvas.getContext("2d");
+let W = 0, H = 0, VW = 0, VH = 0, ZOOM = 1, DPR = 1, DPR_CAP = 2, HQ = true, HS = 1, SMALL = false;
 const FX = { rays: 1, mtn: 1, mid: 1, bg: 1, ground: 1, things: 1, hud: 1, grade: 1, grain: 1, shadows: 1, strata: 1, grass: 1, outline: 1, haze: 1, clouds: 1, vignette: 1 };
 const store = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 let CALM = store.get("ttp-calm", null); if (CALM === null) CALM = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -17,9 +18,11 @@ function resize() {
   DPR = Math.min(window.devicePixelRatio || 1, DPR_CAP);
   W = window.innerWidth; H = window.innerHeight;
   canvas.width = Math.floor(W * DPR); canvas.height = Math.floor(H * DPR);
-  canvas.style.width = W + "px"; canvas.style.height = H + "px";
+  // size the element from the pixels it really has, so nothing is resampled on 2.6x-style screens
+  canvas.style.width = canvas.width / DPR + "px"; canvas.style.height = canvas.height / DPR + "px";
+  SMALL = H < 520;   // phone held sideways: world text is drawn larger
   ZOOM = Math.max(H < 520 ? 0.58 : 0.7, Math.min(1.35, H / 780));
-  HS = Math.max(0.62, Math.min(1, H / 700, W / 1000));   // HUD scale for small screens
+  HS = Math.max(0.8, Math.min(1, H / 700, W / 1000));   // HUD scale for small screens
   VW = W / ZOOM; VH = H / ZOOM;
 }
 window.addEventListener("resize", resize);
@@ -43,12 +46,12 @@ function setSpriteRes(r) { if (SPR_RES === r) return; SPR_RES = r; sprC.width = 
 // Picked by measuring real frame times (title screen included), remembered per browser.
 let TIER = 2, OUTLINE8 = true;
 function applyTier(t) {
-  TIER = Math.max(0, Math.min(3, t)); store.set("ttp-tier", TIER);
-  // phones and tablets have GPUs and dense screens: keep them sharp from tier 2 up
+  TIER = Math.max(0, Math.min(3, t)); store.set("ttp-tier2", TIER);
+  // phones and tablets have dense screens: 1x there is visibly blocky, so never go that low
   const coarse = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
-  DPR_CAP = TIER >= 3 || (coarse && TIER >= 2) ? 2 : 1; HQ = TIER >= 2; OUTLINE8 = TIER >= 2;
+  DPR_CAP = coarse ? [1.5, 2, 3, 3][TIER] : TIER >= 3 ? 2 : 1; HQ = TIER >= 2; OUTLINE8 = TIER >= 2;
   Object.assign(FX, { grade: +(TIER >= 2), grain: +(TIER >= 3), shadows: +(TIER >= 2), strata: +(TIER >= 2), vignette: +(TIER >= 2), haze: +(TIER >= 2), grass: 1, outline: 1, clouds: 1 });
-  setSpriteRes(TIER >= 3 ? 2 : 1);
+  setSpriteRes(TIER >= 3 || (coarse && TIER >= 1) ? 2 : 1);
   resize();
 }
 function drawOutlined(x, y, angle, alpha, fn, ink = 3) {
@@ -69,7 +72,7 @@ function drawOutlined(x, y, angle, alpha, fn, ink = 3) {
 const PIT = Infinity;
 
 // physics
-const GRAV = 2300, JUMP_V = 980, ACCEL = 950, BRAKE = 1500, MAXV = 560, MAXV_CAF = 880;
+const GRAV = 2300, JUMP_V = 980, ACCEL = 850, BRAKE = 1500, MAXV = 350, MAXV_CAF = 520;
 
 // ---------------------------------------------------------------- helpers
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -139,7 +142,7 @@ function buildWorld() {
     const X = (dx) => ch.x + dx;
     W_.checkpoints.push(ch.x + 80);
     W_.signs.push({ x: X(130), ch });
-    (ch.boards || []).forEach(b => W_.boards.push({ x: X(b.dx), title: b.title, lines: b.lines, pin: !!b.pin, pop: 0, ch }));
+    (ch.boards || []).forEach(b => W_.boards.push({ x: X(b.dx), title: b.title, lines: b.lines, touch: b.touch, pin: !!b.pin, pop: 0, ch }));
     (ch.blocks || []).forEach(b => {
       const x = X(b.dx), top = groundY(x + 24) - b.up - 48;
       W_.blocks.push({ ch: ch.key, x, y: top, w: 48, h: 48, title: b.title, lines: b.lines, hit: false, bump: 0, cardT: 0 });
@@ -290,7 +293,7 @@ function npcStats() {
     parcels: W_.parcels.filter(p => p.got).length, parts: W_.parts.filter(p => p.got).length, ghost: S.ghost ? 1 : 0, dogs: S.ach.dogs ? 1 : 0,
     mins: secs / 60, named: PLAYER.name ? 1 : 0, name: PLAYER.name, time: `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` };
 }
-function npcSay(n, text) { n.say = text; n.sayT = n.sayDur = Math.max(3.4, 1.6 + text.length * 0.045); }
+function npcSay(n, text) { n.say = text; n.sayT = n.sayDur = Math.max(4, 2 + text.length * 0.06); }
 function talk() {
   let best = null, bd = 120;
   for (const n of W_.npcs) { const d = Math.abs(n.x - P.x); if (d < bd) { bd = d; best = n; } }
@@ -300,6 +303,7 @@ function talk() {
   const r = (best.react || []).find(r => !best.used.includes(r) && ops[r.when[1]](Number(st[r.when[0]]) || 0, r.when[2]));
   if (r) { best.used.push(r); npcSay(best, fillLine(r.line, st)); }
   else { npcSay(best, fillLine(best.lines[best.idx % best.lines.length], st)); best.idx++; }
+  P.readT = readTime(best.say);
   tone(660, 0.06, "square", 0.04); setTimeout(() => tone(880, 0.08, "square", 0.04), 60);
   if (!best.met) { best.met = true; S.talked++; addXP(50, P.x - 40, P.y - 150); if (S.talked === W_.npcs.length) unlock("networker"); }
 }
@@ -378,11 +382,11 @@ function syncCalmBtn() { const b = document.getElementById("btn-calm"); if (b) b
 // ---------------------------------------------------------------- feedback
 function banner(title, sub, color = "#ffd23f") {
   if (S.banners.length > 1) S.banners.splice(1);           // never lag behind: drop anything still waiting
-  if (S.banners.length && S.banners[0].t > 0.8) S.banners[0].t = Math.max(S.banners[0].t, S.banners[0].dur - 0.35);
-  S.banners.push({ title, sub, color, t: 0, dur: 3.4 });
+  if (S.banners.length && S.banners[0].t > 2.2) S.banners[0].t = Math.max(S.banners[0].t, S.banners[0].dur - 0.35);
+  S.banners.push({ title, sub, color, t: 0, dur: clamp(1.8 + (title + (sub || "")).length * 0.045, 3.4, 6) });
 }
-function toast(text, bad = false) { S.toast = { text, bad, t: 0, dur: bad ? 2.4 : 3.2 }; }
-function float(x, y, text, color = "#fff", size = 18) { if (S.floats.length >= 3) S.floats.shift(); S.floats.push({ x, y, text, color, size, t: 0, dur: 1.5 }); }
+function toast(text, bad = false) { S.toast = { text, bad, t: 0, dur: clamp(1.6 + text.length * 0.05, 3.2, 6) }; }
+function float(x, y, text, color = "#fff", size = 18) { if (S.floats.length >= 3) S.floats.shift(); S.floats.push({ x, y, text, color, size, t: 0, dur: 2 }); }
 function burst(x, y, color, n = 12, speed = 260) {
   for (let i = 0; i < n; i++) {
     const a = Math.random() * Math.PI * 2, s = speed * (0.4 + Math.random() * 0.8);
@@ -407,7 +411,7 @@ const ACH = {
   cheat:       ["⌨️", "Hacker Voice", "Found a secret code"],
   pcbuild:     ["🖥️", "PC Master Builder", "Assembled the battlestation"],
   konami:      ["🌈", "Old-School Gamer", "↑↑↓↓←→←→BA. You know your classics."],
-  speedrun:    ["⏱️", "Speedrunner", "Finished in under 3 minutes"],
+  speedrun:    ["⏱️", "Speedrunner", "Finished in under 4 minutes"],
   networker:   ["🤝", "Networker", "Talked to everyone on the road"],
   double:      ["🪂", "Ctrl+Z", "Pulled off a double jump"],
   ghost:       ["👻", "Beat Your Ghost", "Finished faster than your best run"],
@@ -459,12 +463,13 @@ function startGame() {
   document.getElementById("title").classList.add("hidden");
   S.mode = "play"; S.stats.start = performance.now();
   document.body.classList.add("playing");
-  try { const g = JSON.parse(localStorage.getItem("ttp-ghost") || "null"); if (g && g.frames && g.frames.length) S.ghost = g; } catch (e) {}
+  try { const g = JSON.parse(localStorage.getItem("ttp-ghost2") || "null"); if (g && g.frames && g.frames.length) S.ghost = g; } catch (e) {}
   // the office champion's run (from office.js) wins if it's faster than yours
   const og = S.officeGhost;
   if (og && og.frames && og.frames.length && (!S.ghost || og.time < S.ghost.time)) S.ghost = og;
   const mmss = (t) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
-  if (S.ghost) setTimeout(() => toast(S.ghost.label ? `Racing ${S.ghost.label}'s office record (${mmss(S.ghost.time)}). G to hide.` : `Racing your best run (${mmss(S.ghost.time)}). G to hide.`), 2800);
+  const hide = document.body.classList.contains("touch") ? "" : " G to hide.";
+  if (S.ghost) setTimeout(() => toast(S.ghost.label ? `Racing ${S.ghost.label}'s office record (${mmss(S.ghost.time)}).${hide}` : `Racing your best run (${mmss(S.ghost.time)}).${hide}`), 2800);
   respawn(120);
 }
 function setPause(on, log = false) {
@@ -492,7 +497,7 @@ function buildLog() {
     html += `<div class="qh"><b>${ch.level ? "L" + ch.level + " · " : ""}${esc(reached ? ch.title : "Not there yet")}</b>`;
     html += `<span>${here ? "you are here" : reached ? esc(ch.sub) : ""}</span></div>`;
     if (reached) {
-      for (const b of boards) html += `<div class="qb sign"><i>${esc(b.title)}</i>${b.lines.map(l => esc(fillLine(l, {}))).join(" ")}</div>`;
+      for (const b of boards) html += `<div class="qb sign"><i>${esc(b.title)}</i>${boardLines(b).map(l => esc(fillLine(l, {}))).join(" ")}</div>`;
       for (const b of blocks) html += b.hit
         ? `<div class="qb"><i>${esc(b.title)}</i>${b.lines.map(esc).join(" · ")}</div>`
         : `<div class="qb miss"><i>?</i>A block you skipped. Hit it from below.</div>`;
@@ -517,11 +522,11 @@ function finish() {
 function showEnd() {
   S.mode = "end"; document.body.classList.remove("playing");
   const s = S.stats, secs = Math.round((performance.now() - s.start - (S.pausedMs || 0)) / 1000);
-  let best = {}; try { best = JSON.parse(localStorage.getItem("ttp-best") || "{}"); } catch (e) {}
+  let best = {}; try { best = JSON.parse(localStorage.getItem("ttp-best2") || "{}"); } catch (e) {}
   const newXP = !best.xp || s.xp > best.xp, newTime = !best.time || secs < best.time;
-  if (secs < 180) unlock("speedrun");
-  if (newTime) { if (S.ghost) unlock("ghost"); try { localStorage.setItem("ttp-ghost", JSON.stringify({ time: secs, frames: S.rec })); } catch (e) {} }
-  try { localStorage.setItem("ttp-best", JSON.stringify({ xp: Math.max(s.xp, best.xp || 0), time: Math.min(secs, best.time || 1e9) })); } catch (e) {}
+  if (secs < 240) unlock("speedrun");
+  if (newTime) { if (S.ghost) unlock("ghost"); try { localStorage.setItem("ttp-ghost2", JSON.stringify({ time: secs, frames: S.rec })); } catch (e) {} }
+  try { localStorage.setItem("ttp-best2", JSON.stringify({ xp: Math.max(s.xp, best.xp || 0), time: Math.min(secs, best.time || 1e9) })); } catch (e) {}
   document.getElementById("end-best").textContent = (newXP || newTime) ? `New personal best${newXP && newTime ? " (score and time)" : newXP ? " score" : " time"}.` : `Your best: ${best.xp.toLocaleString()} XP in ${Math.floor(best.time / 60)}:${String(best.time % 60).padStart(2, "0")}`;
   document.getElementById("end-stats").innerHTML = [
     [s.xp.toLocaleString(), "XP"],
@@ -552,7 +557,7 @@ function update(dt) {
   // one thing to read at a time: banner, then achievement, then tip
   S.busy = S.banners.length > 0;
   if (S.toast && (S.toast.bad || (!S.busy && !S.achQueue.length))) { S.toast.t += dt; if (S.toast.t > S.toast.dur) S.toast = null; }
-  else if (S.toast && (S.toast.wait = (S.toast.wait || 0) + dt) > 8) S.toast = null;
+  else if (S.toast && (S.toast.wait = (S.toast.wait || 0) + dt) > 20) S.toast = null;
   S.flash = Math.max(0, S.flash - dt * 3);
   S.shake = Math.max(0, S.shake - dt);
   S.hintT -= dt;
@@ -560,7 +565,7 @@ function update(dt) {
   updateParticles(dt);
   for (const c of S.confetti) { c.x += c.vx * dt; c.y += c.vy * dt; c.r += c.vr * dt; c.vx += Math.sin(S.t * 3 + c.w) * 20 * dt; }
   S.confetti = S.confetti.filter(c => c.y < H + 20);
-  if (S.achQueue.length && !S.busy) { S.achQueue[0].t += dt; if (S.achQueue[0].t > 3.2) S.achQueue.shift(); }
+  if (S.achQueue.length && !S.busy) { S.achQueue[0].t += dt; if (S.achQueue[0].t > 4.2) S.achQueue.shift(); }
   W_.boards.forEach(b => { if (P.x > b.x - 700) b.pop = Math.min(1, b.pop + dt * 2.2); });
   W_.blocks.forEach(b => { b.bump = Math.max(0, b.bump - dt * 4); if (b.hit) b.cardT = Math.min(1, b.cardT + dt * 3); });
   W_.pickups.forEach(p => p.t += dt);
@@ -599,8 +604,24 @@ function update(dt) {
   updateCamera(dt);
 }
 
+// Ease off next to something worth reading. Only on the ground, only once per sign,
+// and never in front of a pothole, so jumps keep their reach (and speedrunners can hop past).
+function readingCap() {
+  if (W_.terrain.some(f => (f.t === "pit" || f.t === "ramp") && P.x > f.x0 - 130 && P.x < f.x1)) return Infinity;
+  if (P.readT > 0) return 140;
+  for (const b of W_.boards) {
+    if (b.read) continue;
+    if (P.x > b.x + 120) { b.read = true; continue; }
+    if (P.x > b.x - 560) return clamp(12000 / boardLines(b).join(" ").length, 150, 220);
+  }
+  return Infinity;
+}
+const boardLines = (b) => b.touch && document.body.classList.contains("touch") ? b.touch : b.lines;
+const readTime = (text) => clamp(1.2 + text.length * 0.04, 2, 5);
+
 function updatePlayer(dt) {
-  const maxV = P.caf > 0 ? MAXV_CAF : MAXV;
+  P.readT = Math.max(0, (P.readT || 0) - dt);
+  const top = P.caf > 0 ? MAXV_CAF : MAXV, maxV = P.grounded ? Math.min(top, readingCap()) : top;
   const auto = W_.autopilot && P.x > W_.autopilot.from && P.x < W_.autopilot.to;
   const thr = throttle() || auto, brk = brake() && !auto;
   P.inv = Math.max(0, P.inv - dt); P.caf = Math.max(0, P.caf - dt); P.honkT = Math.max(0, P.honkT - dt);
@@ -619,9 +640,16 @@ function updatePlayer(dt) {
   else if (brk) P.vx -= (P.vx > 0 ? BRAKE : ACCEL * 0.6) * ctl * dt;
   else if (P.grounded) P.vx -= P.vx * 1.6 * dt;
   if (P.grounded) P.vx += GRAV * 0.33 * s / Math.sqrt(1 + s * s) * dt;
-  P.vx = clamp(P.vx, -260, maxV);
+  if (P.vx > maxV) P.vx = Math.max(maxV, P.vx - (ACCEL + 900) * dt);   // slow down smoothly, never snap
+  P.vx = Math.max(-260, P.vx);
 
   P.x += P.vx * dt;
+  // potholes have walls: without them a fast bike skims in and pops out on the far side
+  if (P.y > 26) for (const f of W_.terrain) {
+    if (f.t !== "pit" || P.x < f.x0 || P.x > f.x1 + 20) continue;
+    if (P.x > f.x1 - 42) { P.x = f.x1 - 42; P.vx = Math.min(0, P.vx); }
+    else if (P.x < f.x0 + 42) { P.x = f.x0 + 42; P.vx = Math.max(0, P.vx); }
+  }
   if (P.x < 60) { P.x = 60; P.vx = Math.max(0, P.vx); }
   const B = W_.boss;
   if (B && !B.dead && P.x > B.gate - 50) { P.x = B.gate - 50; P.vx = Math.min(P.vx, 0); }
@@ -682,7 +710,7 @@ function updatePlayer(dt) {
       const gy = groundY(P.x);
       if (gy !== PIT && P.y >= gy) { P.y = gy; P.grounded = true; P.surf = null; land(); }
     }
-    if (P.y > 650) { // fell in a pothole
+    if (P.y > 420) { // fell in a pothole
       unlock("pothole"); P.cover -= 8; toast(S.era === "pm" ? "Fell into a pothole. Filed a Jira ticket about it." : "Pothole. Classic Delhi.", true);
       sfx.hurt();
       if (P.cover <= 0) bust(); else respawn(Math.max(80, S.lastSafeX - 300));
@@ -732,6 +760,7 @@ function land() {
 function hitBlock(b) {
   b.bump = 1;
   if (b.hit) { tone(150, 0.06, "square", 0.04); return; }
+  P.readT = readTime(b.title + b.lines.join(" "));
   b.hit = true; S.stats.blocks++; sfx.block();
   addXP(100, b.x + 24, b.y - 10);
   burst(b.x + 24, b.y, "#ffd23f", 14);
@@ -756,7 +785,7 @@ function updateEnemies(dt) {
       if (e.x < e.base - e.range) { e.x = e.base - e.range; e.dir = 1; }
       const gy = groundY(e.x); e.y = gy === PIT ? e.y : gy;
     } else if (e.t === "meeting") {
-      if (e.state === "idle" && P.x > e.x - 560) { e.state = "fall"; e.vy = 0; }
+      if (e.state === "idle" && P.x > e.x - 430) { e.state = "fall"; e.vy = 0; }
       if (e.state === "fall") {
         e.vy += GRAV * 0.6 * dt; e.y += e.vy * dt;
         const gy = groundY(e.x);
@@ -897,7 +926,7 @@ function updateTriggers(dt) {
 function updateCamera(dt) {
   const tx = P.x - VW * 0.3 + clamp(P.vx, 0, 900) * 0.3;
   S.camX = lerp(S.camX, tx, Math.min(1, dt * 6));
-  const ty = clamp(P.y, -900, 120) - VH * 0.66;
+  const ty = clamp(P.y, -900, 120) - VH * (SMALL ? 0.74 : 0.66);
   S.camY = lerp(S.camY, ty, Math.min(1, dt * 3));
 }
 
@@ -984,7 +1013,7 @@ function drawSky(sky, camX, camY) {
       const main = ctx; ctx = skyX;
       try { ctx.setTransform(DPR * ZOOM, 0, 0, DPR * ZOOM, 0, 0); drawSkyLayer(sky, 0, true); } finally { ctx = main; }
     }
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "copy"; ctx.drawImage(skyC, 0, 0); ctx.restore();
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(skyC, 0, 0); ctx.restore();
   } else drawSkyLayer(sky, camX, false);
   drawFar(sky, camX, camY);
 }
@@ -1087,7 +1116,8 @@ function drawMid(sky, camX, camY) {
 }
 function scene(type, camX, base, sky) {
   const par = 0.45, tile = 230;
-  const off = camX * par;
+  const dpx = DPR * ZOOM, off = Math.round(camX * par * dpx) / dpx;   // whole device pixels: windows and walls don't shimmer
+  base = Math.round(base * dpx) / dpx;
   const i0 = Math.floor(off / tile) - 1, i1 = i0 + Math.ceil(VW / tile) + 2;
   for (let i = i0; i <= i1; i++) {
     const x = i * tile - off, r = rnd(i * 13 + type.length), r2 = rnd(i * 7 + 3);
@@ -1254,16 +1284,17 @@ function drawBlocks(camX) {
 }
 function drawCards(camX) {
   // lay out every open card left-to-right so neighbours never overlap
+  const lh = SMALL ? 26 : 22;
   let prevRight = -Infinity, prevTop = 0, prevBottom = 0;
   const open = W_.blocks.filter(b => b.hit && visible(b.x, camX, 700)).sort((a, b) => a.x - b.x);
   for (const b of open) {
     const a = easeOutBack(b.cardT);
-    ctx.font = `bold 17px ${FONT}`;
+    ctx.font = `bold ${SMALL ? 21 : 17}px ${FONT}`;
     const titleW = ctx.measureText(b.title).width;
-    ctx.font = `15px ${FONT}`;
-    let lines = []; b.lines.forEach(l => lines = lines.concat(wrapText(l, 310)));
+    ctx.font = `${SMALL ? 19 : 15}px ${FONT}`;
+    let lines = []; b.lines.forEach(l => lines = lines.concat(wrapText(l, SMALL ? 400 : 310)));
     const w = Math.max(titleW, ...lines.map(l => ctx.measureText(l).width)) + 34;
-    const h = 42 + lines.length * 22;
+    const h = 42 + lines.length * lh;
     const cx = b.x + 24, top = b.y - 22 - h;
     let left = cx - w / 2;
     const overlapsV = top < prevBottom && top + h > prevTop;
@@ -1277,9 +1308,9 @@ function drawCards(camX) {
     ctx.shadowColor = "transparent";
     ctx.strokeStyle = "rgba(255,210,63,0.55)"; ctx.lineWidth = 1.5; ctx.stroke();
     ctx.beginPath(); ctx.moveTo(px - 7, top + h); ctx.lineTo(cx, top + h + 8); ctx.lineTo(px + 7, top + h); ctx.fillStyle = "rgba(12,15,34,0.84)"; ctx.fill();
-    ctx.textAlign = "left"; ctx.fillStyle = "#ffd23f"; ctx.font = `bold 17px ${FONT}`; ctx.fillText(b.title, left + 16, top + 26);
-    ctx.fillStyle = "#eef2ff"; ctx.font = `15px ${FONT}`;
-    lines.forEach((l, k) => ctx.fillText(l, left + 17, top + 50 + k * 22));
+    ctx.textAlign = "left"; ctx.fillStyle = "#ffd23f"; ctx.font = `bold ${SMALL ? 21 : 17}px ${FONT}`; ctx.fillText(b.title, left + 16, top + 26);
+    ctx.fillStyle = "#eef2ff"; ctx.font = `${SMALL ? 19 : 15}px ${FONT}`;
+    lines.forEach((l, k) => ctx.fillText(l, left + 17, top + 50 + k * lh));
     ctx.restore();
   }
 }
@@ -1287,9 +1318,9 @@ function drawBoards(camX) {
   for (const b of W_.boards) {
     if (!visible(b.x, camX, 500) || b.pop <= 0) continue;
     const gy = groundY(b.x + 170) === PIT ? 0 : groundY(b.x + 170);
-    ctx.font = `15px ${FONT}`;
-    let lines = []; b.lines.forEach(l => lines = lines.concat(wrapText(fillLine(l, {}), 344)));
-    const w = 384, h = 56 + lines.length * 23;
+    const body = `${SMALL ? 20 : 15}px ${FONT}`; ctx.font = body;
+    let lines = []; boardLines(b).forEach(l => lines = lines.concat(wrapText(fillLine(l, {}), SMALL ? 400 : 344)));
+    const lh = SMALL ? 26 : 23, w = SMALL ? Math.max(384, ...lines.map(l => ctx.measureText(l).width + 36)) : 384, h = 56 + lines.length * lh;
     const bottom = gy - 215, top = bottom - h;
     // posts
     ctx.fillStyle = "#5b4636"; ctx.fillRect(b.x + 40, bottom, 10, gy - bottom); ctx.fillRect(b.x + w - 50, bottom, 10, gy - bottom);
@@ -1301,9 +1332,9 @@ function drawBoards(camX) {
     ctx.shadowColor = "transparent";
     ctx.strokeStyle = "rgba(255,255,255,0.16)"; ctx.lineWidth = 1; ctx.stroke();
     ctx.fillStyle = "#ffd23f"; ctx.fillRect(b.x + 16, top + 14, 22, 3);
-    ctx.textAlign = "left"; ctx.fillStyle = "#ffffff"; ctx.font = `bold 19px ${FONT}`; ctx.fillText(b.title, b.x + 18, top + 37);
-    ctx.fillStyle = "#e3e8ff"; ctx.font = `15px ${FONT}`;
-    lines.forEach((l, k) => ctx.fillText(l, b.x + 18, top + 62 + k * 23));
+    ctx.textAlign = "left"; ctx.fillStyle = "#ffffff"; ctx.font = `bold ${SMALL ? 23 : 19}px ${FONT}`; ctx.fillText(b.title, b.x + 18, top + (SMALL ? 39 : 37));
+    ctx.fillStyle = "#e3e8ff"; ctx.font = body;
+    lines.forEach((l, k) => ctx.fillText(l, b.x + 18, top + (SMALL ? 66 : 62) + k * lh));
     if (b.pin) { // a map pin bobbing over the board
       const px = b.x + w - 34, py = top - 18 + Math.sin(S.t * 3) * 4;
       ctx.fillStyle = "rgba(0,0,0,0.25)"; ctx.beginPath(); ctx.ellipse(px, top - 2, 9, 3, 0, 0, Math.PI * 2); ctx.fill();
@@ -1320,7 +1351,7 @@ function drawSigns(camX) {
     const ch = s.ch, gy = groundY(s.x + 60) === PIT ? 0 : groundY(s.x + 60);
     ctx.fillStyle = "#6b4a2b"; ctx.fillRect(s.x + 55, gy - 120, 12, 120);
     ctx.save(); ctx.translate(s.x + 60, gy - 150);
-    ctx.rotate(Math.sin(S.t * 1.5 + s.x) * 0.02);
+    ctx.rotate(Math.sin(S.t * 1.5 + s.x) * 0.02); if (SMALL) ctx.scale(1.3, 1.3);
     ctx.fillStyle = "#c98a4b"; roundRect(-90, -50, 180, 90, 8); ctx.fill();
     ctx.strokeStyle = "#8a5a2b"; ctx.lineWidth = 4; ctx.stroke();
     ctx.textAlign = "center"; ctx.fillStyle = "#3a2410";
@@ -1615,6 +1646,7 @@ function drawGhost() {
   ctx.font = `900 11px ${FONT}`; ctx.textAlign = "center"; ctx.fillStyle = "rgba(155,231,255,0.8)"; ctx.fillText(S.ghost.label ? S.ghost.label.toUpperCase() : "YOUR BEST", f[0], f[1] - 122);
 }
 function drawNPCs() {
+  const lh = SMALL ? 24 : 18, touch = document.body.classList.contains("touch");
   for (const n of W_.npcs) {
     if (!visible(n.x, S.camX, 200)) continue;
     const gy = groundY(n.x) === PIT ? 0 : groundY(n.x), face = P.x < n.x ? -1 : 1, bob = Math.sin(S.t * 2 + n.x) * 1.5;
@@ -1640,17 +1672,18 @@ function drawNPCs() {
     const top = gy - 104;
     if (n.sayT > 0) {
       const a = Math.min(1, n.sayT * 3, ((n.sayDur || 3.4) - n.sayT) * 6);
-      ctx.globalAlpha = a; ctx.font = `bold 13px ${FONT}`;
-      const lines = wrapText(n.say, 230), w = Math.max(...lines.map(l => ctx.measureText(l).width)) + 24, h = 16 + lines.length * 18 + 14;
+      ctx.globalAlpha = a; ctx.font = `bold ${SMALL ? 19 : 13}px ${FONT}`;
+      const lines = wrapText(n.say, SMALL ? 330 : 230), w = Math.max(...lines.map(l => ctx.measureText(l).width)) + 24, h = 16 + lines.length * lh + 14;
       ctx.fillStyle = "#fff"; roundRect(n.x - w / 2, top - h - 10, w, h, 10); ctx.fill();
       ctx.beginPath(); ctx.moveTo(n.x - 7, top - 10); ctx.lineTo(n.x, top - 2); ctx.lineTo(n.x + 7, top - 10); ctx.fill();
-      ctx.fillStyle = "#6b7299"; ctx.font = `900 10px ${FONT}`; ctx.textAlign = "left"; ctx.fillText(n.name.toUpperCase(), n.x - w / 2 + 12, top - h + 4);
-      ctx.fillStyle = "#14182e"; ctx.font = `bold 13px ${FONT}`;
-      lines.forEach((l, k) => ctx.fillText(l, n.x - w / 2 + 12, top - h + 22 + k * 18));
+      ctx.fillStyle = "#6b7299"; ctx.font = `900 ${SMALL ? 13 : 10}px ${FONT}`; ctx.textAlign = "left"; ctx.fillText(n.name.toUpperCase(), n.x - w / 2 + 12, top - h + 4);
+      ctx.fillStyle = "#14182e"; ctx.font = `bold ${SMALL ? 19 : 13}px ${FONT}`;
+      lines.forEach((l, k) => ctx.fillText(l, n.x - w / 2 + 12, top - h + (SMALL ? 26 : 22) + k * lh));
       ctx.globalAlpha = 1;
     } else if (Math.abs(P.x - n.x) < 120 && S.mode === "play") {
       const y = top - 14 + Math.sin(S.t * 5) * 3;
       ctx.fillStyle = "rgba(10,13,30,0.8)"; roundRect(n.x - 44, y - 18, 88, 24, 12); ctx.fill();
+      if (touch) { ctx.fillStyle = "#fff"; ctx.font = `bold 15px ${FONT}`; ctx.textAlign = "center"; ctx.fillText("Tap Talk", n.x, y); continue; }
       ctx.fillStyle = "#fff"; roundRect(n.x - 38, y - 14, 18, 16, 4); ctx.fill();
       ctx.fillStyle = "#14182e"; ctx.font = `900 11px ${FONT}`; ctx.textAlign = "center"; ctx.fillText(S.pad ? "Y" : "E", n.x - 29, y - 2);
       ctx.fillStyle = "#fff"; ctx.font = `bold 12px ${FONT}`; ctx.textAlign = "left"; ctx.fillText("Talk", n.x - 14, y - 1);
@@ -1848,27 +1881,30 @@ function drawHUD(sky) {
 function drawHUDInner(sky) {
   ctx.setTransform(DPR * HS, 0, 0, DPR * HS, 0, 0);
   const ch = chapterAt(P.x);
-  // panel
-  ctx.fillStyle = "rgba(10,14,30,0.72)"; roundRect(14, 14, 330, 92, 12); ctx.fill();
+  // panel (one slim row on phones, so it never sits on top of the signs)
+  const ph = SMALL ? 46 : 92, barY = SMALL ? 44 : 70, barH = SMALL ? 9 : 14;
+  ctx.fillStyle = "rgba(10,14,30,0.72)"; roundRect(14, 14, 330, ph, 12); ctx.fill();
   ctx.textAlign = "left"; ctx.fillStyle = "#ffd23f"; ctx.font = `900 14px ${FONT}`;
-  ctx.fillText(ch.level ? `LVL ${ch.level} · ${ch.title}` : ch.title, 28, 38);
-  ctx.fillStyle = "#fff"; ctx.textAlign = "right"; ctx.fillText(`${S.stats.xp.toLocaleString()} XP`, 330, 38);
-  ctx.textAlign = "left"; ctx.fillStyle = "#b8c0e0"; ctx.font = `12px ${FONT}`;
-  ctx.fillText(D.eras[S.era].label, 28, 58);
-  ctx.textAlign = "right"; ctx.fillText(`? ${S.stats.blocks}/${W_.blocksTotal}`, 330, 58);
+  ctx.fillText(ch.level ? `LVL ${ch.level} · ${ch.title}` : ch.title, 28, SMALL ? 35 : 38);
+  ctx.fillStyle = "#fff"; ctx.textAlign = "right"; ctx.fillText(`${S.stats.xp.toLocaleString()} XP`, 330, SMALL ? 35 : 38);
+  if (!SMALL) {
+    ctx.textAlign = "left"; ctx.fillStyle = "#b8c0e0"; ctx.font = `12px ${FONT}`;
+    ctx.fillText(D.eras[S.era].label, 28, 58);
+    ctx.textAlign = "right"; ctx.fillText(`? ${S.stats.blocks}/${W_.blocksTotal}`, 330, 58);
+  }
   // disguise meter
   const pct = clamp(P.cover / 100, 0, 1);
-  ctx.fillStyle = "rgba(255,255,255,0.12)"; roundRect(28, 70, 302, 14, 7); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.12)"; roundRect(28, barY, 302, barH, barH / 2); ctx.fill();
   ctx.fillStyle = pct > 0.5 ? "#7cf29c" : pct > 0.25 ? "#ffd23f" : "#ff4d6d";
-  if (pct > 0) { roundRect(28, 70, Math.max(14, 302 * pct), 14, 7); ctx.fill(); }
-  ctx.fillStyle = "#0b1020"; ctx.font = `bold 10px ${FONT}`; ctx.textAlign = "left";
-  ctx.fillText(S.era === "biker" ? "Disguise: not needed yet" : "Disguise", 36, 81);
-  if (pct < 0.25 && S.era !== "biker" && Math.sin(S.t * 10) > 0) { ctx.fillStyle = "#ff4d6d"; ctx.font = `bold 11px ${FONT}`; ctx.fillText("Grab buzzwords or ☕!", 28, 100 + 4); }
+  if (pct > 0) { roundRect(28, barY, Math.max(barH, 302 * pct), barH, barH / 2); ctx.fill(); }
+  ctx.textAlign = "left";
+  if (!SMALL) { ctx.fillStyle = "#0b1020"; ctx.font = `bold 10px ${FONT}`; ctx.fillText(S.era === "biker" ? "Disguise: not needed yet" : "Disguise", 36, 81); }
+  if (pct < 0.25 && S.era !== "biker" && Math.sin(S.t * 10) > 0) { ctx.fillStyle = "#ff4d6d"; ctx.font = `bold ${SMALL ? 14 : 11}px ${FONT}`; ctx.fillText("Grab buzzwords or ☕!", 28, SMALL ? 78 : 104); }
 
   // PC part slots
   if (W_.parts.some(q => q.got)) {
     W_.parts.forEach((q, k) => {
-      const x = 360 + k * 34, y = 66;
+      const x = 360 + k * 34, y = SMALL ? 44 : 66;
       ctx.fillStyle = q.got ? q.color : "rgba(10,14,30,0.6)"; roundRect(x, y, 30, 22, 5); ctx.fill();
       ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
       ctx.fillStyle = q.got ? INK : "rgba(255,255,255,0.35)"; ctx.font = `900 10px ${FONT}`; ctx.textAlign = "center"; ctx.fillText(q.id, x + 15, y + 15);
@@ -1878,10 +1914,11 @@ function drawHUDInner(sky) {
   if (S.stats.start && (S.mode === "play" || S.mode === "paused")) {
     const secs = (performance.now() - S.stats.start - (S.pausedMs || 0)) / 1000;
     ctx.font = `900 14px ui-monospace, Menlo, Consolas, monospace`; ctx.textAlign = "center"; ctx.fillStyle = "#fff";
-    ctx.fillText(`⏱ ${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, "0")}.${String(Math.floor(secs * 10) % 10)}`, W / 2, 56);
+    ctx.fillText(`⏱ ${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, "0")}.${String(Math.floor(secs * 10) % 10)}`, SMALL ? 612 : W / 2, SMALL ? 60 : 56);
   }
   // progress bar
-  const bw = Math.min(420, W - 520), bx = (W - bw) / 2;
+  const free = document.body.classList.contains("touch") ? (document.getElementById("topbar").offsetLeft / HS - 380) : 0;   // gap between panel and buttons
+  const bw = free ? Math.min(420, free) : Math.min(420, W - 520), bx = free ? 368 : (W - bw) / 2;
   if (bw > 160) {
     ctx.fillStyle = "rgba(10,14,30,0.6)"; roundRect(bx - 10, 16, bw + 20, 22, 11); ctx.fill();
     ctx.fillStyle = "rgba(255,255,255,0.2)"; ctx.fillRect(bx, 26, bw, 3);
@@ -1890,7 +1927,7 @@ function drawHUDInner(sky) {
     ctx.font = `14px ${FONT}`; ctx.textAlign = "center"; ctx.fillText("🏍️", px, 33);
   }
   // badges
-  let by = 120;
+  let by = SMALL ? 88 : 120;
   if (P.caf > 0) { badge(`☕ Caffeinated ${P.caf.toFixed(1)}s`, "#ffb35c", by); by += 30; }
   if (P.mag > 0) { badge(`📶 Auto-collect ${P.mag.toFixed(1)}s`, "#9be7ff", by); by += 30; }
   if (W_.autopilot && P.x > W_.autopilot.from && P.x < W_.autopilot.to) { badge("🤖 CHATBOT AUTOPILOT", "#9be7ff", by); by += 30; }
@@ -1899,27 +1936,34 @@ function drawHUDInner(sky) {
   const b = S.banners[0];
   if (b) {
     const a = clamp(b.t < 0.25 ? b.t / 0.25 : b.t > b.dur - 0.35 ? (b.dur - b.t) / 0.35 : 1, 0, 1);
-    const yy = H * 0.17 + (1 - a) * 10;
+    // phones: down between the thumb buttons, so it doesn't cover the signs
+    const low = SMALL && document.body.classList.contains("touch"), cx = low ? W / 2 - 22 / HS : W / 2, room = low ? W - 380 / HS - 56 : W;
+    const yy = (low ? H - 54 : H * 0.17) + (1 - a) * 10;
+    let subPx = Math.min(15, W / 60);
     ctx.globalAlpha = a;
     ctx.font = `900 ${Math.min(30, W / 28)}px ${FONT}`;
     const tw1 = ctx.measureText(b.title).width;
-    ctx.font = `600 ${Math.min(15, W / 60)}px ${FONT}`;
-    const tw2 = b.sub ? ctx.measureText(b.sub).width : 0;
+    ctx.font = `600 ${subPx}px ${FONT}`;
+    let tw2 = b.sub ? ctx.measureText(b.sub).width : 0;
+    if (tw2 > room) { subPx *= room / tw2; tw2 = room; }
     const pw = Math.max(tw1, tw2) + 56, ph = b.sub ? 78 : 54;
-    ctx.fillStyle = "rgba(10,13,30,0.96)"; roundRect(W / 2 - pw / 2, yy - 38, pw, ph, 14); ctx.fill();   // opaque: never mixes with a sign behind it
-    ctx.fillStyle = b.color; roundRect(W / 2 - 18, yy - 38, 36, 3, 2); ctx.fill();
+    ctx.fillStyle = "rgba(10,13,30,0.96)"; roundRect(cx - pw / 2, yy - 38, pw, ph, 14); ctx.fill();   // opaque: never mixes with a sign behind it
+    ctx.fillStyle = b.color; roundRect(cx - 18, yy - 38, 36, 3, 2); ctx.fill();
     ctx.textAlign = "center"; ctx.fillStyle = b.color; ctx.font = `900 ${Math.min(30, W / 28)}px ${FONT}`;
-    ctx.fillText(b.title, W / 2, yy);
-    if (b.sub) { ctx.fillStyle = "#dfe4ff"; ctx.font = `600 ${Math.min(15, W / 60)}px ${FONT}`; ctx.fillText(b.sub, W / 2, yy + 26); }
+    ctx.fillText(b.title, cx, yy);
+    if (b.sub) { ctx.fillStyle = "#dfe4ff"; ctx.font = `600 ${subPx}px ${FONT}`; ctx.fillText(b.sub, cx, yy + 26); }
     ctx.globalAlpha = 1;
   }
   // toast
   if (S.toast && (S.toast.bad || (!S.busy && !S.achQueue.length))) {
     const t = S.toast, a = t.t > t.dur - 0.3 ? (t.dur - t.t) / 0.3 : 1;
     ctx.globalAlpha = a; ctx.font = `bold 16px ${FONT}`;
-    const w = ctx.measureText(t.text).width + 36;
-    ctx.fillStyle = t.bad ? "rgba(229,62,62,0.92)" : "rgba(10,13,30,0.85)"; roundRect(W / 2 - w / 2, H - 92, w, 38, 19); ctx.fill();
-    ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(t.text, W / 2, H - 67);
+    // on phones, stay between the thumb buttons
+    const touch = document.body.classList.contains("touch"), cx = touch ? W / 2 - 22 / HS : W / 2;
+    const lines = wrapText(t.text, touch ? Math.max(200, W - 390 / HS) : W - 80);
+    const w = Math.max(...lines.map(l => ctx.measureText(l).width)) + 36, h = 18 + lines.length * 20, y = H - (touch ? 14 : 54) - h;
+    ctx.fillStyle = t.bad ? "rgba(229,62,62,0.92)" : "rgba(10,13,30,0.85)"; roundRect(cx - w / 2, y, w, h, 18); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center"; lines.forEach((l, k) => ctx.fillText(l, cx, y + 25 + k * 20));
     ctx.globalAlpha = 1;
   }
   // hint
@@ -1936,7 +1980,7 @@ function drawAchAndConfetti() {
   const a = S.busy ? null : S.achQueue[0];
   if (a) {
     const [ic, name, desc] = ACH[a.id];
-    const slide = a.t < 0.3 ? 1 - a.t / 0.3 : a.t > 2.9 ? (a.t - 2.9) / 0.3 : 0;
+    const slide = a.t < 0.3 ? 1 - a.t / 0.3 : a.t > 3.9 ? (a.t - 3.9) / 0.3 : 0;
     const w = 300, h = 62, x = W - w - 16 + slide * (w + 30), y = 64;
     ctx.fillStyle = INK; roundRect(x + 5, y + 5, w, h, 12); ctx.fill();
     ctx.fillStyle = "#1b2150"; roundRect(x, y, w, h, 12); ctx.fill();
@@ -2026,7 +2070,8 @@ function frame(now) {
     perf.n++; perf.sum += raw;
     if (perf.sum >= 1.5 && perf.n >= 20) {
       const avg = perf.sum / perf.n;
-      if (avg > 1 / 50 && TIER > 0) { applyTier(TIER - 1); perf.lock = true; }
+      perf.slow = avg > 1 / 50 ? (perf.slow || 0) + 1 : 0;   // two slow windows in a row: one is just page load
+      if (perf.slow >= 2 && TIER > 0) { applyTier(TIER - 1); perf.lock = true; perf.slow = 0; }
       else if (avg < 1 / 57 && TIER < 3 && !perf.lock && (TIER < 2 || (window.devicePixelRatio || 1) > 1)) applyTier(TIER + 1);
       perf.n = 0; perf.sum = 0;
     }
@@ -2049,7 +2094,7 @@ function attract(dt) {
   P.x += 140 * dt; P.wheel += 140 * dt / 18;
   if (P.x > 2400) P.x = 120;
   const gy = groundY(P.x); P.y = gy === PIT ? 0 : gy; P.angle = Math.atan(slopeAt(P.x));
-  S.camX = P.x - VW * 0.58; S.camY = -VH * 0.66;
+  S.camX = P.x - VW * 0.58; S.camY = -VH * (SMALL ? 0.74 : 0.66);
 }
 const _update = update;
 update = function (dt) { attract(dt); _update(dt); };
@@ -2074,7 +2119,7 @@ const calmBtn = document.getElementById("btn-calm"); if (calmBtn) { calmBtn.addE
   document.querySelectorAll(".links").forEach(el => el.innerHTML = links);
 })();
 
-applyTier(store.get("ttp-tier", 2));
+applyTier(store.get("ttp-tier2", 2));
 window.__game = { S, P, W_, groundY, keys, FX, perf, applyTier, tier: () => TIER, prof: { render: 0, update: 0, n: 0 } };  // handy for debugging in the console
 requestAnimationFrame(frame);
 })();

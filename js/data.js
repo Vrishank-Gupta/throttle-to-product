@@ -137,7 +137,8 @@ const GAME_DATA = {
       props: [ { t: "garage", dx: 60 } ],
       boards: [
         { dx: 380, title: "Vrishank Gupta", lines: ["Gamer, PC builder, weekend rider.", "Became a developer by accident,", "then a product manager on purpose."] },
-        { dx: 1050, title: "How to play", lines: ["→ move   ← brake   Space jump (twice)", "↓ in the air to flip   E to talk", "Hit the ? blocks from below", "Missed a sign? Tab opens the quest log"] },
+        { dx: 1050, title: "How to play", lines: ["→ move   ← brake   Space jump (twice)", "↓ in the air to flip   E to talk", "Hit the ? blocks from below", "Missed a sign? Tab opens the quest log"],
+          touch: ["▶ to ride, ◀ to brake", "Jump, then Jump again in the air", "Hit the ? blocks from below", "Missed a sign? Open the quest log"] },
         { dx: 1950, title: "Pothole ahead", lines: ["Delhi since 1999.", "So is this pothole. Jump it."] },
       ],
       blocks: [
