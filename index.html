@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Throttle to Product · Vrishank Gupta</title>
+<meta name="claude:search" content="A playable side-scroller résumé: ride a motorbike through levels for each school and job, open question-mark blocks for career facts, collect PC parts and race a ghost of the best run. Bright parallax landscapes, glass panels and a small rider sprite, in the style of a retro platformer.">
+<meta name="description" content="A short playthrough of Vrishank Gupta's work so far, as a playable side-scroller.">
+<meta property="og:title" content="Throttle to Product">
+<meta property="og:description" content="A biker who pretended to be a developer, then pretended really hard to be a PM. Playable.">
+<meta property="og:url" content="https://vrishank-gupta.github.io/throttle-to-product/">
+<meta property="og:image" content="https://vrishank-gupta.github.io/throttle-to-product/thumb.jpg">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="artifact-thumbnail" href="thumb.jpg">
+<style>
+  :root { --gold:#ffd23f; --mint:#7cf29c; --sky:#9be7ff; --muted:#aab2d5; --glass:rgba(10,13,30,.78); }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#111; color:#eef2ff;
+               font-family: system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  canvas { display:block; }
+  .hidden { display:none !important; }
+  kbd { display:inline-block; min-width:22px; padding:2px 6px; border-radius:5px; background:rgba(255,255,255,.14);
+        border:1px solid rgba(255,255,255,.22); font:700 12px system-ui; color:#fff; text-align:center; }
+
+  #topbar { position:fixed; top:14px; right:14px; z-index:5; }
+  .btn { font:inherit; font-weight:700; font-size:13px; border:0; border-radius:999px; padding:8px 14px; cursor:pointer;
+         background:var(--glass); color:#fff; }
+  .btn:hover { background:rgba(10,13,30,.85); }
+  .btn.start { background:var(--gold); color:#14182e; font-size:16px; padding:12px 26px; border-radius:12px; }
+  .btn.start:hover { background:#ffdf66; }
+  .btn.quiet { background:transparent; border:1px solid rgba(255,255,255,.25); }
+
+  /* ---------- title: a quiet game menu over the live world ---------- */
+  #title { position:fixed; inset:0; z-index:10;
+           background:linear-gradient(90deg, rgba(8,10,24,.78) 0%, rgba(8,10,24,.45) 42%, rgba(8,10,24,0) 70%); }
+  .menu { position:absolute; left:7vw; bottom:12vh; max-width:520px; animation:rise .7s ease-out both; }
+  .menu .line { color:var(--muted); font-size:15px; margin:0 0 14px; line-height:1.5; }
+  .menu h1 { margin:0; font-size:clamp(44px,6vw,76px); line-height:.95; font-weight:900; letter-spacing:-.03em; }
+  .menu h1 span { color:var(--gold); }
+  .menu .sub { margin:14px 0 26px; font-size:17px; color:#dfe4ff; line-height:1.5; }
+  .menu .row { display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  .menu .hint { color:var(--muted); font-size:13px; }
+  .controls { margin-top:28px; display:flex; gap:16px; flex-wrap:wrap; color:var(--muted); font-size:13px; }
+  .controls span { display:flex; align-items:center; gap:6px; }
+
+  .p1 { position:absolute; right:5vw; bottom:12vh; width:280px; padding:16px 18px; border-radius:14px;
+        background:var(--glass); border:1px solid rgba(255,255,255,.12); animation:rise .7s .15s ease-out both; }
+  .p1 .tag { font-size:11px; letter-spacing:.18em; color:var(--muted); font-weight:800; }
+  .p1 .who { display:flex; gap:12px; align-items:center; margin:10px 0 14px; }
+  .p1 img { width:52px; height:52px; border-radius:50%; object-fit:cover; border:2px solid rgba(255,255,255,.3); }
+  .p1 b { display:block; font-size:16px; }
+  .p1 small { color:var(--muted); font-size:12px; }
+  .stat { display:grid; grid-template-columns:92px 1fr; align-items:center; gap:8px; font-size:12px; color:#dfe4ff; margin:6px 0; }
+  .bar { height:6px; border-radius:3px; background:rgba(255,255,255,.12); overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--gold); border-radius:3px; }
+  .stat em { grid-column:2; font-style:normal; font-size:10px; color:var(--muted); margin-top:-4px; }
+  @keyframes rise { from { opacity:0; transform:translateY(14px); } to { opacity:1; transform:none; } }
+
+  /* ---------- pause / end ---------- */
+  .overlay { position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center;
+             background:rgba(6,8,20,.74); padding:20px; }
+  .card { background:rgba(14,18,40,.94); border:1px solid rgba(255,255,255,.12); border-radius:16px; padding:28px 30px;
+          width:100%; max-width:560px; max-height:92vh; overflow:auto; box-shadow:0 24px 60px rgba(0,0,0,.45); animation:rise .4s ease-out both; }
+  .card h2 { margin:0; font-size:30px; letter-spacing:-.02em; }
+  .card p { color:#cfd6ff; line-height:1.5; }
+  .kicker { font-size:11px; letter-spacing:.2em; color:var(--mint); font-weight:800; }
+  #end-best { color:var(--gold); font-weight:700; font-size:14px; margin:6px 0 0; min-height:1em; }
+  #end-stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin:18px 0 14px; }
+  #end-stats div { background:rgba(255,255,255,.05); border-radius:10px; padding:10px 6px; text-align:center; }
+  #end-stats b { display:block; font-size:20px; }
+  #end-stats span { font-size:11px; color:var(--muted); }
+  #end-ach { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 18px; }
+  #end-ach span { width:34px; height:34px; display:flex; align-items:center; justify-content:center; font-size:18px; border-radius:8px;
+                  background:rgba(255,255,255,.05); filter:grayscale(1); opacity:.35; cursor:default; }
+  #end-ach span.got { filter:none; opacity:1; background:rgba(124,242,156,.15); }
+  .ach-label { font-size:12px; color:var(--muted); margin:0 0 8px; }
+  .links { display:flex; gap:8px; flex-wrap:wrap; margin:6px 0 20px; }
+  .links a { color:#fff; text-decoration:none; font-weight:700; font-size:13px; padding:8px 14px; border-radius:999px;
+             border:1px solid rgba(255,255,255,.25); }
+  .links a:hover { background:rgba(255,255,255,.1); }
+
+  /* ---------- quest log ---------- */
+  #log .card { max-width:880px; display:grid; grid-template-columns:1.6fr 1fr; gap:26px; padding:26px 28px; }
+  #log h2 { font-size:24px; margin:4px 0 2px; }
+  #log .sum { color:var(--muted); font-size:13px; margin:0 0 16px; }
+  #log h3 { font-size:11px; letter-spacing:.18em; color:var(--muted); margin:0 0 10px; font-weight:800; }
+  .q { padding:10px 0 12px; border-top:1px solid rgba(255,255,255,.08); }
+  .q.locked { opacity:.35; }
+  .q.here .qh b { color:var(--gold); }
+  .qh { display:flex; justify-content:space-between; gap:12px; align-items:baseline; }
+  .qh b { font-size:15px; }
+  .qh span { font-size:11px; color:var(--muted); text-align:right; }
+  .q.here .qh span { color:var(--gold); }
+  .qb { font-size:12.5px; color:#cfd6ff; margin-top:6px; line-height:1.45; }
+  .qb i { font-style:normal; font-weight:700; color:#fff; margin-right:8px; }
+  .qb.sign { color:var(--muted); }
+  .qb.sign i { color:#dfe4ff; }
+  .qb.miss { color:var(--muted); font-style:italic; }
+  .qb.miss i { color:var(--gold); font-style:normal; }
+  .qp { font-size:12px; color:var(--muted); margin-top:6px; padding-left:14px; position:relative; }
+  .qp::before { content:""; position:absolute; left:0; top:5px; width:7px; height:7px; border-radius:2px; border:1px solid var(--c); }
+  .qp.got { color:#dfe4ff; } .qp.got::before { background:var(--c); }
+  #log ul { list-style:none; margin:0 0 22px; padding:0; }
+  #log li { font-size:12.5px; padding:6px 0; border-top:1px solid rgba(255,255,255,.06); color:var(--muted); }
+  #log li b { display:block; font-weight:600; color:rgba(255,255,255,.35); }
+  #log li.met b { color:#fff; } #log li span { font-style:italic; }
+  #log-parts { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:20px; }
+  #log-parts span { font:800 11px system-ui; padding:6px 9px; border-radius:6px; border:1px dashed rgba(255,255,255,.2); color:rgba(255,255,255,.3); }
+  #log-parts span.got { border:1px solid var(--c); color:var(--c); background:rgba(255,255,255,.04); }
+  #log .foot { color:var(--muted); font-size:12px; }
+
+  #player-name { font:inherit; font-size:16px; padding:11px 14px; border-radius:12px; width:170px; color:#fff;
+                 background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.22); outline:none; }
+  #player-name:focus { border-color:var(--gold); background:rgba(255,255,255,.12); }
+  #player-name::placeholder { color:var(--muted); }
+  #share-text { width:100%; margin-top:10px; font:13px system-ui; color:#fff; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.2); border-radius:8px; padding:8px; resize:none; }
+
+  /* ---------- touch ---------- */
+  .touch-only, #touch { display:none; }
+  body.touch.playing .touch-only { display:inline-block; }
+  body.touch.playing #touch { display:flex; }
+  body.touch .controls, body.touch .menu .hint { display:none; }
+  #topbar { display:flex; gap:8px; }
+  #touch { position:fixed; inset:auto 0 0 0; z-index:4; justify-content:space-between; align-items:flex-end;
+           padding:0 max(18px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); pointer-events:none; }
+  #touch div { display:flex; gap:12px; align-items:flex-end; pointer-events:auto; }
+  #touch button { touch-action:none; user-select:none; -webkit-user-select:none; border:1px solid rgba(255,255,255,.22);
+                  background:rgba(10,13,30,.45); color:#fff; font:700 15px system-ui; border-radius:50%; width:68px; height:68px; }
+  #touch #t-jump { width:84px; height:84px; background:rgba(255,210,63,.85); color:#14182e; border:0; }
+  #touch #t-talk, #touch #t-flip { width:56px; height:56px; font-size:12px; }
+  #touch button.on { transform:scale(.92); background:rgba(255,255,255,.3); }
+  #rotate { display:none; }
+  @media (orientation:portrait) { body.touch.playing #rotate { display:flex; position:fixed; inset:0; z-index:20; background:#0b0e22;
+           color:#fff; align-items:center; justify-content:center; text-align:center; padding:30px; font-size:17px; line-height:1.5; } }
+  canvas { touch-action:none; }
+  @media (max-height:520px) { #topbar .btn { padding:6px 11px; font-size:12px; } #touch button { width:58px; height:58px; } #touch #t-jump { width:72px; height:72px; } #touch #t-talk, #touch #t-flip { width:48px; height:48px; } .menu { bottom:6vh; } .menu h1 { font-size:40px; } .menu .sub { font-size:14px; margin:8px 0 14px; } .menu .line { margin-bottom:8px; font-size:13px; } }
+
+  /* ---------- office leaderboard + greeting ---------- */
+  #hello { color:var(--mint); font-weight:700; font-size:14px; margin:0 0 10px; min-height:0; }
+  #office-best { color:var(--muted); font-size:13px; margin-top:14px; }
+  #office-best b { color:#fff; }
+  #board-wrap { margin:0 0 18px; }
+  #board { list-style:none; margin:0; padding:0; counter-reset:r; }
+  #board li { display:grid; grid-template-columns:26px 1fr auto auto; gap:12px; align-items:center; padding:7px 0;
+              border-top:1px solid rgba(255,255,255,.07); font-size:14px; counter-increment:r; }
+  #board li::before { content:counter(r); color:var(--muted); font-weight:800; font-size:12px; }
+  #board li.me { color:var(--gold); }
+  #board li span { color:var(--muted); font-size:12px; }
+  #board li b { font-variant-numeric:tabular-nums; }
+  #board-note { color:var(--muted); font-size:12px; margin:8px 0 0; }
+
+  @media (max-width:900px) { .p1 { display:none; } .menu { left:6vw; right:6vw; } #end-stats { grid-template-columns:repeat(2,1fr); } #log .card { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="topbar"><button class="btn" id="btn-sound">🔇 Sound off</button></div>
+<div id="touch"></div>
+<div id="rotate">Turn your phone sideways.<br>The road is wider that way.</div>
+
+<!-- TITLE -->
+<div id="title">
+  <div class="menu">
+    <p id="hello" class="hidden"></p>
+    <p class="line">LinkedIn is where careers go to look serious. This one does wheelies.</p>
+    <h1>Throttle to<br><span>Product</span></h1>
+    <p class="sub">A biker who pretended to be a developer, then pretended really hard to be a product manager. Play through it. Try not to blow the cover.</p>
+    <div class="row">
+      <input id="player-name" maxlength="16" placeholder="Your name" autocomplete="off" spellcheck="false" aria-label="Player name">
+      <button class="btn start" id="btn-start">Start ▸</button>
+      <span class="hint">or press <kbd>Enter</kbd></span>
+    </div>
+    <div class="controls">
+      <span><kbd>→</kbd> move</span>
+      <span><kbd>Space</kbd> jump ×2</span>
+      <span><kbd>↓</kbd> flip (mid-air)</span>
+      <span><kbd>E</kbd> talk</span>
+      <span><kbd>H</kbd> honk</span>
+      <span><kbd>Tab</kbd> quest log</span>
+      <span>🎮 controllers work</span>
+    </div>
+    <p id="office-best" class="hidden"></p>
+  </div>
+
+  <div class="p1">
+    <div class="tag">PLAYER 1</div>
+    <div class="who">
+      <img src="assets/vrishank.jpg" alt="" onerror="this.style.display='none'">
+      <div><b>Vrishank Gupta</b><small>Gamer · PC builder · "PM"</small></div>
+    </div>
+    <div class="stat">Side projects<div class="bar"><i style="width:94%"></i></div></div>
+    <div class="stat">Gaming<div class="bar"><i style="width:92%"></i></div></div>
+    <div class="stat">PC building<div class="bar"><i style="width:88%"></i></div></div>
+    <div class="stat">Coding<div class="bar"><i style="width:84%"></i></div></div>
+    <div class="stat">Coffee<div class="bar"><i style="width:100%"></i></div></div>
+    <div class="stat">Meetings<div class="bar"><i style="width:14%"></i></div><em>working on it</em></div>
+  </div>
+</div>
+
+<!-- PAUSE -->
+<div id="pause" class="overlay hidden">
+  <div class="card" style="text-align:center; max-width:360px">
+    <div class="kicker">PAUSED</div>
+    <p>Take a breather. The road will wait.</p>
+    <div class="row" style="justify-content:center; gap:10px; display:flex; flex-wrap:wrap">
+      <button class="btn start" id="btn-resume">Resume</button>
+      <button class="btn quiet" id="btn-calm">Screen shake: on</button>
+    </div>
+  </div>
+</div>
+
+<!-- QUEST LOG -->
+<div id="log" class="overlay hidden">
+  <div class="card">
+    <div>
+      <div class="kicker">QUEST LOG</div>
+      <h2>So far</h2>
+      <p class="sum" id="log-sum"></p>
+      <div id="log-chapters"></div>
+    </div>
+    <div>
+      <h3>PC BUILD</h3>
+      <div id="log-parts"></div>
+      <h3>PEOPLE ON THE ROAD</h3>
+      <ul id="log-npcs"></ul>
+      <p class="foot"><kbd>Tab</kbd> or <kbd>Esc</kbd> to get back on the road</p>
+    </div>
+  </div>
+</div>
+
+<!-- END -->
+<div id="end" class="overlay hidden">
+  <div class="card">
+    <div class="kicker" id="end-kicker">GG · WELL PLAYED</div>
+    <h2>You made it to the end.</h2>
+    <p style="margin:8px 0 0">Still a gamer at heart, a builder by habit, and somehow shipping products like a PM.</p>
+    <p id="end-best"></p>
+    <div id="end-stats"></div>
+    <p class="ach-label" id="end-ach-label">Achievements</p>
+    <div id="end-ach"></div>
+    <div id="board-wrap" class="hidden">
+      <p class="ach-label">Office leaderboard · fastest finish</p>
+      <ol id="board"></ol>
+      <p id="board-note"></p>
+    </div>
+    <div class="links"></div>
+    <div class="row" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center">
+      <button class="btn start" id="btn-again">Play again</button>
+      <button class="btn quiet" id="btn-share">Copy my time</button>
+      <span id="share-note" class="ach-label" style="margin:0"></span>
+    </div>
+    <textarea id="share-text" readonly class="hidden" rows="2"></textarea>
+  </div>
+</div>
+
+<script src="js/data.js"></script>
+<script src="js/game.js"></script>
+<script src="js/touch.js"></script>
+<script src="js/office.js"></script>
+</body>
+</html>
