@@ -7,9 +7,9 @@
 
 // ---------------------------------------------------------------- setup
 const canvas = document.getElementById("game");
-let ctx = canvas.getContext("2d");
+let ctx = canvas.getContext("2d", { alpha: false, desynchronized: true }) || canvas.getContext("2d");
 let W = 0, H = 0, VW = 0, VH = 0, ZOOM = 1, DPR = 1, DPR_CAP = 2, HQ = true, HS = 1;
-const FX = { grade: 1, grain: 1, shadows: 1, strata: 1, grass: 1, outline: 1, haze: 1, clouds: 1, vignette: 1 };
+const FX = { rays: 1, mtn: 1, mid: 1, bg: 1, ground: 1, things: 1, hud: 1, grade: 1, grain: 1, shadows: 1, strata: 1, grass: 1, outline: 1, haze: 1, clouds: 1, vignette: 1 };
 const store = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 let CALM = store.get("ttp-calm", null); if (CALM === null) CALM = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
@@ -44,8 +44,10 @@ function setSpriteRes(r) { if (SPR_RES === r) return; SPR_RES = r; sprC.width = 
 let TIER = 2, OUTLINE8 = true;
 function applyTier(t) {
   TIER = Math.max(0, Math.min(3, t)); store.set("ttp-tier", TIER);
-  DPR_CAP = TIER >= 3 ? 2 : 1; HQ = TIER >= 2; OUTLINE8 = TIER >= 2;
-  Object.assign(FX, { grade: +(TIER >= 1), grain: +(TIER >= 3), shadows: +(TIER >= 2), strata: +(TIER >= 2), vignette: +(TIER >= 1), haze: +(TIER >= 2), grass: 1, outline: 1, clouds: 1 });
+  // phones and tablets have GPUs and dense screens: keep them sharp from tier 2 up
+  const coarse = !!(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  DPR_CAP = TIER >= 3 || (coarse && TIER >= 2) ? 2 : 1; HQ = TIER >= 2; OUTLINE8 = TIER >= 2;
+  Object.assign(FX, { grade: +(TIER >= 2), grain: +(TIER >= 3), shadows: +(TIER >= 2), strata: +(TIER >= 2), vignette: +(TIER >= 2), haze: +(TIER >= 2), grass: 1, outline: 1, clouds: 1 });
   setSpriteRes(TIER >= 3 ? 2 : 1);
   resize();
 }
@@ -939,10 +941,10 @@ function render() {
   // snap the camera to whole device pixels so text stays crisp while scrolling
   const px = DPR * ZOOM;
   ctx.translate(-Math.round(camX * px) / px, -Math.round(camY * px) / px);
-  drawProps(camX);
+  if (FX.things) { drawProps(camX);
   drawSigns(camX);
-  drawBoards(camX);
-  drawGround(camX, camY);
+  drawBoards(camX); }
+  if (FX.ground) drawGround(camX, camY);
   drawPlatforms(camX);
   drawBlocks(camX);
   drawPickups(camX);
@@ -963,7 +965,7 @@ function render() {
 
   ctx.restore();
   drawVignette();
-  drawHUD(sky);
+  if (FX.hud) drawHUD(sky);
   if (S.flash > 0) { ctx.fillStyle = `rgba(255,255,255,${S.flash * (CALM ? 0.15 : 0.8)})`; ctx.fillRect(0, 0, W, H); }
   if (S.bustedT > 0) drawBusted();
   if (S.debug) drawDebugHUD();
@@ -971,7 +973,22 @@ function render() {
 }
 
 // ---------------------------------------------------------------- background
+const skyC = document.createElement("canvas"), skyX = skyC.getContext("2d", { alpha: false });
+let skyKey = "";
 function drawSky(sky, camX, camY) {
+  if (TIER <= 1) {
+    // the sky barely changes: draw it once per colour change, then copy it in (cheapest op canvas has)
+    const key = [sky.top, sky.bot, Math.round(sky.night * 20), canvas.width, canvas.height, ZOOM].join();
+    if (key !== skyKey) {
+      skyKey = key; skyC.width = canvas.width; skyC.height = canvas.height;
+      const main = ctx; ctx = skyX;
+      try { ctx.setTransform(DPR * ZOOM, 0, 0, DPR * ZOOM, 0, 0); drawSkyLayer(sky, 0, true); } finally { ctx = main; }
+    }
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = "copy"; ctx.drawImage(skyC, 0, 0); ctx.restore();
+  } else drawSkyLayer(sky, camX, false);
+  drawFar(sky, camX, camY);
+}
+function drawSkyLayer(sky, camX, still) {
   const g = ctx.createLinearGradient(0, 0, 0, VH);
   g.addColorStop(0, sky.top); g.addColorStop(1, sky.bot);
   ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH);
@@ -980,7 +997,7 @@ function drawSky(sky, camX, camY) {
     ctx.fillStyle = `rgba(255,255,255,${0.8 * sky.night})`;
     for (let i = 0; i < 90; i++) {
       const x = (rnd(i) * VW * 1.5 - camX * 0.02) % VW, y = rnd(i + 99) * VH * 0.55;
-      const tw = 0.5 + 0.5 * Math.sin(S.t * 2 + i);
+      const tw = still ? 0.5 : 0.5 + 0.5 * Math.sin(S.t * 2 + i);
       ctx.fillRect((x + VW) % VW, y, 1.5 + tw, 1.5 + tw);
     }
     ctx.beginPath(); ctx.arc(VW * 0.8, VH * 0.16, 34, 0, Math.PI * 2); ctx.fillStyle = `rgba(250,245,220,${sky.night})`; ctx.fill();
@@ -992,10 +1009,10 @@ function drawSky(sky, camX, camY) {
     sg.addColorStop(0, "rgba(255,250,220,0.9)"); sg.addColorStop(1, "rgba(255,250,220,0)");
     ctx.fillStyle = sg; ctx.fillRect(sx - 120, sy - 120, 240, 240);
     // god rays
-    ctx.save(); ctx.translate(sx, sy); ctx.rotate(S.t * 0.05);
-    for (let k = 0; k < 12; k++) {
+    ctx.save(); ctx.translate(sx, sy); ctx.rotate(still ? 0.3 : S.t * 0.05);
+    for (let k = 0; k < 12 * FX.rays; k++) {
       ctx.rotate(Math.PI / 6);
-      ctx.fillStyle = `rgba(255,248,214,${0.07 + 0.03 * Math.sin(S.t + k)})`;
+      ctx.fillStyle = `rgba(255,248,214,${0.07 + 0.03 * Math.sin((still ? 0 : S.t) + k)})`;
       ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-40, -Math.max(VW, VH)); ctx.lineTo(40, -Math.max(VW, VH)); ctx.closePath(); ctx.fill();
     }
     ctx.restore();
@@ -1003,8 +1020,11 @@ function drawSky(sky, camX, camY) {
     ctx.lineWidth = 4; ctx.strokeStyle = "rgba(255,200,120,0.8)"; ctx.stroke();
     ctx.restore();
   }
+}
+function drawFar(sky, camX, camY) {
   // far mountains: a pale distant range, then the nearer one lit from above, then haze
   const base = (0 - camY) - 30;
+  if (FX.mtn) {
   ctx.fillStyle = mix2(sky.far, sky.bot, 0.55);
   ctx.beginPath(); ctx.moveTo(0, VH);
   for (let sx = 0; sx <= VW + 20; sx += 20) {
@@ -1016,7 +1036,7 @@ function drawSky(sky, camX, camY) {
   const mt = base * 0.55 + VH * 0.2 - 260;
   const mg = ctx.createLinearGradient(0, mt, 0, mt + 300);
   mg.addColorStop(0, mix2(sky.far, "#fff3dc", 0.18 * (1 - sky.night))); mg.addColorStop(1, mix2(sky.far, "#000", 0.18));
-  ctx.fillStyle = mg;
+  ctx.fillStyle = TIER === 0 ? sky.far : mg;
   ctx.beginPath(); ctx.moveTo(0, VH);
   for (let sx = 0; sx <= VW + 20; sx += 16) {
     const wx = sx + camX * 0.12;
@@ -1024,18 +1044,20 @@ function drawSky(sky, camX, camY) {
     ctx.lineTo(sx, base * 0.55 + VH * 0.2 - h + 40);
   }
   ctx.lineTo(VW, VH); ctx.closePath(); ctx.fill();
+  }
   if (FX.haze) {
   const hz = ctx.createLinearGradient(0, base * 0.55 + VH * 0.05, 0, base + 40);
   hz.addColorStop(0, mix2(sky.bot, sky.bot, 0, 0)); hz.addColorStop(1, mix2(sky.bot, sky.bot, 0, 0.5));
   ctx.fillStyle = hz; ctx.fillRect(0, base * 0.55 + VH * 0.05, VW, base + 40 - (base * 0.55 + VH * 0.05));
   }
   // clouds
+  if (!FX.clouds) return;
   const ca = 0.85 - sky.night * 0.6, shade = mix2("#ffffff", sky.top, 0.4, ca), lit = `rgba(255,255,255,${ca})`;
   for (let i = 0; i < 8; i++) {
     const span = VW + 400;
     const x = ((rnd(i * 3) * span * 3 - camX * 0.22 - S.t * 8) % span + span) % span - 200;
     const y = 60 + rnd(i * 5) * VH * 0.28, s = 0.7 + rnd(i * 7) * 0.7;
-    ctx.fillStyle = shade; cloud(x, y + 7 * s, s);
+    if (TIER > 0) { ctx.fillStyle = shade; cloud(x, y + 7 * s, s); }
     ctx.fillStyle = lit; cloud(x - 3 * s, y, s * 0.94);
     if (HQ) { ctx.fillStyle = `rgba(255,255,255,${ca * 0.6})`; cloud(x - 12 * s, y - 6 * s, s * 0.55); }
   }
@@ -1049,6 +1071,7 @@ function cloud(x, y, s) {
 }
 
 function drawMid(sky, camX, camY) {
+  if (!FX.mid) return;
   const base = (0 - camY) + 8;
   ctx.save();
   if (sky.scene !== sky.nextScene && sky.t > 0) {
@@ -1883,7 +1906,7 @@ function drawHUDInner(sky) {
     ctx.font = `600 ${Math.min(15, W / 60)}px ${FONT}`;
     const tw2 = b.sub ? ctx.measureText(b.sub).width : 0;
     const pw = Math.max(tw1, tw2) + 56, ph = b.sub ? 78 : 54;
-    ctx.fillStyle = "rgba(10,13,30,0.72)"; roundRect(W / 2 - pw / 2, yy - 38, pw, ph, 14); ctx.fill();
+    ctx.fillStyle = "rgba(10,13,30,0.96)"; roundRect(W / 2 - pw / 2, yy - 38, pw, ph, 14); ctx.fill();   // opaque: never mixes with a sign behind it
     ctx.fillStyle = b.color; roundRect(W / 2 - 18, yy - 38, 36, 3, 2); ctx.fill();
     ctx.textAlign = "center"; ctx.fillStyle = b.color; ctx.font = `900 ${Math.min(30, W / 28)}px ${FONT}`;
     ctx.fillText(b.title, W / 2, yy);
@@ -2012,7 +2035,8 @@ function frame(now) {
   if (S.mode === "paused" && perf.pausedDrawn) { pollPad(); requestAnimationFrame(frame); return; }
   perf.pausedDrawn = S.mode === "paused";
   const pf = window.__game && window.__game.prof, t0 = performance.now();
-  update(dt);
+  const step = Math.min(0.1, raw), n = Math.min(5, Math.max(1, Math.ceil(step / 0.0175)));
+  for (let i = 0; i < n; i++) update(step / n);   // never slow-motion: small fixed-ish steps on slow frames
   updateEngine();
   const t1 = performance.now();
   render();
